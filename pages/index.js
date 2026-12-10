@@ -517,20 +517,8 @@ export default function Home() {
   }, [data]);
 
 
-  // SW Funded Stock Ledger — a separate, narrower view for the bulk
-  // hardware Subway itself bought (data.items is already filtered to that
-  // population - SFK Format = Part Subway Funded / MFG Funded Site - by
-  // the API). Retrofit/Remodel sites buy their own hardware site by site,
-  // so they're out of scope here even though they're in the panel above.
-  // Pooled UK vs EMEA, not per-country, same convention as Opening Stock.
-  //
-  // Balance = Opening Stock − Used. "Used" = hardware already committed,
-  // shown as two separate figures rather than one blended number: Live
-  // (already installed) and Pipeline (Install Phase stage 6-10 - bounded,
-  // not an open-ended "6 and above" - committed but not yet installed).
-  // Balance still nets off both together. Kiosk splits into the current and
-  // legacy variant via the Kiosk Unit Type / Corp Partner fields
-  // (isLegacyKioskType).
+  // The ledger and its CSV share the funded Sign Up population returned by
+  // the API. Opening stock is pooled into UK and EMEA.
   const swFundedLedger = useMemo(() => {
     if (!data || !stock?.hardwareTypes) return null;
 
@@ -547,7 +535,7 @@ export default function Home() {
     // Live/Pipeline/Used calc now lives in lib/ledgerCalc.js, shared with
     // the snapshot cron so the week-on-week tracker computes the exact same
     // figures.
-    const { live, pipeline, used } = computeLedgerUsed(data.items, stock.hardwareTypes);
+    const { live, pipeline, used } = computeLedgerUsed(data.ledgerItems, stock.hardwareTypes);
 
     const rows = stock.hardwareTypes.map((type) => {
       const buckets = ["UK", "EMEA", "Total"].map((bucket) => {
@@ -570,7 +558,7 @@ export default function Home() {
   // ground, rather than trusting the rolled-up totals blind.
   const ledgerDetailRows = useMemo(() => {
     if (!data) return [];
-    return data.items.map((item) => {
+    return data.ledgerItems.map((item) => {
       const countryNorm = (item.country || "").trim().toLowerCase();
       const bucket = countryNorm === "uk" || countryNorm.includes("united kingdom") ? "UK" : "EMEA";
       const kioskType = isLegacyKioskType(item.kioskUnitType, item.corpPartner) ? '22" Flyte' : "ELO5 - Kiosk";
@@ -587,6 +575,7 @@ export default function Home() {
         kioskType,
         kioskQty: item.kioskQty || 0,
         kioskQtySource: item.kioskQtySource || "none",
+        fundingModel: item.fundingModel,
         classification: isUsed ? (live ? "Used (Live)" : "Used (Stage 6-10)") : "Not yet (outside Stage 6-10)",
       };
     });
@@ -1038,6 +1027,7 @@ export default function Home() {
                             "Kiosk Type",
                             "Kiosk Qty",
                             "Kiosk Qty Source",
+                            "Funding Model",
                             "Classification",
                           ],
                           ...ledgerDetailRows.map((r) => [
@@ -1050,6 +1040,7 @@ export default function Home() {
                             r.kioskType,
                             r.kioskQty,
                             r.kioskQtySource,
+                            r.fundingModel,
                             r.classification,
                           ]),
                         ]

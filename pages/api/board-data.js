@@ -12,7 +12,7 @@ export const config = {
 
 export default async function handler(req, res) {
   try {
-    const { boardName, items, hasInstallPhaseColumn, hasCountryColumn, hasReasonColumn } = await fetchSfkItems();
+    const { boardName, items, ledgerItems, hasInstallPhaseColumn, hasCountryColumn, hasReasonColumn } = await fetchSfkItems();
 
     // Cache at the edge for a minute so repeat loads within a session are
     // near-instant; stale-while-revalidate keeps it fresh in the background.
@@ -22,6 +22,7 @@ export default async function handler(req, res) {
       boardName,
       total: items.length,
       items,
+      ledgerItems,
       hasInstallPhaseColumn,
       hasCountryColumn,
       hasReasonColumn,
