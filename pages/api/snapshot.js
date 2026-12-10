@@ -69,12 +69,12 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { items } = await fetchSfkItems();
+    const { items, ledgerItems } = await fetchSfkItems();
     const total = items.length;
     const live = items.filter((item) =>
       (item.installPhase || "").toLowerCase().includes(LIVE_KEYWORD)
     ).length;
-    const ledgerUsed = computeLedgerUsed(items, HARDWARE_TYPES);
+    const ledgerUsed = computeLedgerUsed(ledgerItems, HARDWARE_TYPES);
 
     // Table Forecast depends on separate Monday boards (FZE Readiness
     // forms) too - fetched independently so a hiccup there doesn't stop the
