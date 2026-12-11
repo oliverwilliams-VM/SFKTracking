@@ -308,6 +308,63 @@ function Logo({ candidates, alt }) {
   );
 }
 
+function StockAvailability({ rows }) {
+  const pools = ["UK", "EMEA"];
+  const byType = Object.fromEntries(rows.map(({ type, buckets }) => [
+    type,
+    Object.fromEntries(buckets.map(({ bucket, balance }) => [bucket, balance])),
+  ]));
+  const requirements = {
+    ...LEDGER_PER_SITE_DEFAULTS,
+    "ELO5 - Kiosk": 3,
+    "SFK Stand": 3,
+  };
+  const capacity = pools.map((pool) => Math.max(0, Math.min(
+    ...Object.entries(requirements)
+      .filter(([type]) => pool !== "UK" || type !== "ADA Unit & Mount")
+      .map(([type, quantity]) => Math.floor((byType[type]?.[pool] ?? 0) / quantity))
+  )));
+  const chartMax = Math.max(1, ...rows.map(({ type }) =>
+    pools.reduce((sum, pool) => sum + Math.max(0, byType[type][pool]), 0)
+  ));
+
+  return (
+    <div className="stock-availability">
+      <div className="forecast-card stock-capacity">
+        <h3>Theoretical sites remaining</h3>
+        <strong>{capacity[0] + capacity[1]}</strong>
+        <p>UK {capacity[0]} · EMEA {capacity[1]}</p>
+        <p className="stock-footnote">Three ELO5 kiosks per store, limited by the supporting kit available in each stock pool.</p>
+      </div>
+      <figure className="forecast-card stock-chart">
+        <h3>Available stock by region</h3>
+        <figcaption className="stock-chart-legend">
+          <span className="stock-chart-uk">UK</span>
+          <span className="stock-chart-emea">EMEA</span>
+        </figcaption>
+        {rows.map(({ type }) => (
+          <div className="stock-chart-row" key={type}>
+            <span>{type}</span>
+            <div className="stock-chart-track" aria-hidden="true">
+              {pools.map((pool) => (
+                <span
+                  key={pool}
+                  className={`stock-chart-${pool.toLowerCase()}`}
+                  style={{ width: `${100 * Math.max(0, byType[type][pool]) / chartMax}%` }}
+                />
+              ))}
+            </div>
+            <span className="stock-chart-values">
+              <span><span className="sr-only">UK </span>{byType[type].UK}</span>
+              <span><span className="sr-only">EMEA </span>{byType[type].EMEA}</span>
+            </span>
+          </div>
+        ))}
+      </figure>
+    </div>
+  );
+}
+
 const AUTO_REFRESH_KEY = "sfk-auto-refresh";
 const AUTO_REFRESH_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -320,19 +377,8 @@ export default function Home() {
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [stock, setStock] = useState(null);
   const [stockError, setStockError] = useState(null);
-  const [tableForecast, setTableForecast] = useState(null);
-  const [tableForecastError, setTableForecastError] = useState(null);
 
-  // Four independent panels, four independent fetches - each used to only
-  // run once on mount. The Refresh button and auto-refresh timer only ever
-  // called `load` (board-data), so the Stock Ledger, Table Forecast (and
-  // everything under it - shape breakdowns, Table Order Check, Installing
-  // Soon) and the history trend chips silently went stale after the first
-  // load, even though the button looked like it refreshed everything.
-  // loadAll below is what Refresh and auto-refresh now actually call.
-  // bust=true appends a throwaway query param so the request misses the edge
-  // cache (s-maxage=60 + stale-while-revalidate=300 on the API routes meant a
-  // Refresh click could be served data up to ~6 minutes old).
+  // Bypass the edge cache on manual and automatic refresh.
   const withBust = (path, bust) => (bust ? `${path}?t=${Date.now()}` : path);
 
   const load = (bust = false) => {
@@ -377,23 +423,10 @@ export default function Home() {
       .catch((e) => setStockError(e.message));
   };
 
-  const loadTableForecast = (bust = false) => {
-    setTableForecastError(null);
-    fetch(withBust("/api/table-forecast", bust))
-      .then(async (r) => {
-        const json = await r.json();
-        if (!r.ok) throw new Error(json.error || "Failed to load the table forecast");
-        return json;
-      })
-      .then(setTableForecast)
-      .catch((e) => setTableForecastError(e.message));
-  };
-
   const loadAll = (bust = false) => {
     load(bust);
     loadHistory(bust);
     loadStock(bust);
-    loadTableForecast(bust);
   };
 
   useEffect(() => {
@@ -543,98 +576,6 @@ export default function Home() {
       };
     });
   }, [data]);
-
-  // Table Forecast — two headline numbers (Needed Stage 6+, Needed Stage 5
-  // and below), each split UK/EMEA/Total and by scope (Funded / Whole
-  // Estate / Non-Funded, Non-Funded as the difference). Live sites are out
-  // of scope entirely - their table need is already met, so irrelevant here.
-  const TABLE_METRICS = [
-    { key: "stage6Plus", label: "Needed — Stage 6+ (active pipeline)" },
-    { key: "stage5Below", label: "Needed — Stage 5 and below" },
-  ];
-  const tableForecastSummary = useMemo(() => {
-    if (!tableForecast) return null;
-    return TABLE_METRICS.map(({ key, label }) => {
-      const isStage6Plus = key === "stage6Plus";
-      const countryRows = ["UK", "EMEA"].map((country) => {
-        const funded = tableForecast.funded[country][key]?.sites || 0;
-        const wholeEstate = tableForecast.wholeEstate[country][key]?.sites || 0;
-        // Stage 6+'s Non-Funded is stricter than a plain diff - only
-        // non-funded sites at stage 6+ with an H&K Shipping Date populated.
-        // Oli confirmed this card shouldn't report Whole Estate at all -
-        // its Total is Funded + this Non-Funded figure, nothing wider.
-        // Stage 5- keeps the plain Whole Estate minus Funded diff, so its
-        // Total is Whole Estate (and still equals Funded + Non-Funded).
-        const nonFunded = isStage6Plus ? tableForecast.nonFundedShippingReady?.[country] || 0 : wholeEstate - funded;
-        const total = isStage6Plus ? funded + nonFunded : wholeEstate;
-        return { country, funded, nonFunded, total };
-      });
-      const total = {
-        country: "Total",
-        funded: countryRows.reduce((s, r) => s + r.funded, 0),
-        nonFunded: countryRows.reduce((s, r) => s + r.nonFunded, 0),
-        total: countryRows.reduce((s, r) => s + r.total, 0),
-      };
-
-      // Table shape breakdown for stock forecasting - Funded vs Non-Funded,
-      // by UK/EMEA/Total. Stage 6+'s Non-Funded by shape uses the same
-      // shipping-date-ready population as its headline figure, so the
-      // breakdown always sums back to the headline number. Stage 5- keeps
-      // the plain Whole Estate minus Funded diff, matching its headline.
-      const tableTypes = tableForecast.tableTypes || [];
-      const shapeCountryRows = ["UK", "EMEA"].flatMap((country) => {
-        const fundedByType = tableForecast.funded[country][key]?.byType || {};
-        const fundedCounts = tableTypes.map((t) => fundedByType[t] || 0);
-        let nonFundedCounts;
-        if (isStage6Plus) {
-          const readyByType = tableForecast.nonFundedShippingReadyByType?.[country] || {};
-          nonFundedCounts = tableTypes.map((t) => readyByType[t] || 0);
-        } else {
-          const wholeByType = tableForecast.wholeEstate[country][key]?.byType || {};
-          nonFundedCounts = tableTypes.map((t) => (wholeByType[t] || 0) - (fundedByType[t] || 0));
-        }
-        return [
-          { country, scope: "Funded", counts: fundedCounts },
-          { country, scope: "Non-Funded", counts: nonFundedCounts },
-        ];
-      });
-      const shapeTotalRows = ["Funded", "Non-Funded"].map((scope) => ({
-        country: "Total",
-        scope,
-        counts: tableTypes.map((_, i) =>
-          shapeCountryRows.filter((r) => r.scope === scope).reduce((s, r) => s + r.counts[i], 0)
-        ),
-      }));
-
-      return {
-        key,
-        label,
-        rows: [...countryRows, total],
-        tableTypes,
-        shapeRows: [...shapeCountryRows, ...shapeTotalRows],
-      };
-    });
-  }, [tableForecast]);
-
-  // Click-through for a By Table Shape cell (Needed cards) - shows the
-  // actual sites behind that count. { metricKey, country, scope, tableType }
-  // or null for none. "Total" country means no country filter.
-  const [shapeDrilldown, setShapeDrilldown] = useState(null);
-  const shapeDrilldownItems = useMemo(() => {
-    if (!shapeDrilldown || !tableForecast?.detailRows) return [];
-    const { metricKey, country, scope, tableType } = shapeDrilldown;
-    return tableForecast.detailRows.filter((r) => {
-      if (r.metric !== metricKey) return false;
-      if (country !== "Total" && r.country !== country) return false;
-      if (r.tableType !== tableType) return false;
-      if (scope === "Funded") return r.funded;
-      // Non-Funded: Stage 6+ uses the stricter shipping-date-ready rule
-      // (matching nonFundedShippingReadyByType), Stage 5- is the plain diff
-      // (every non-funded site) - same definitions as the summary above.
-      if (r.funded) return false;
-      return metricKey === "stage6Plus" ? Boolean(r.shippingDate) : true;
-    });
-  }, [shapeDrilldown, tableForecast]);
 
   const searchResults = useMemo(() => {
     if (!data || !search.trim()) return [];
@@ -973,6 +914,8 @@ export default function Home() {
                 ) : !stock || !data ? (
                   <p className="loading-panel">Loading…</p>
                 ) : (
+                  <>
+                  <StockAvailability rows={swFundedLedger.rows} />
                   <div className="forecast-grid ledger-grid">
                     {swFundedLedger?.rows.map((row) => {
                       const totalBucket = row.buckets.find((b) => b.bucket === "Total");
@@ -1036,183 +979,7 @@ export default function Home() {
                       );
                     })}
                   </div>
-                )}
-              </section>
-
-              <section className="panel ledger-panel">
-                <div className="stock-header">
-                  <h2>Table Forecast</h2>
-                  <button
-                    type="button"
-                    className="stale-download"
-                    onClick={() =>
-                      downloadCsv(
-                        `table-forecast-detail-${new Date().toISOString().slice(0, 10)}.csv`,
-                        [
-                          [
-                            "Site",
-                            "Country",
-                            "Install Phase (as read)",
-                            "Bucket",
-                            "Funded",
-                            "In Scope Via",
-                            "Layout Type",
-                            "Store Opening Type",
-                            "Table Shape",
-                          ],
-                          ...(tableForecast?.detailRows || []).map((r) => [
-                            r.name,
-                            r.country,
-                            r.installPhase,
-                            r.metric === "stage6Plus" ? "Needed (Stage 6+)" : "Needed (Stage 5 and below)",
-                            r.funded ? "Yes" : "No",
-                            r.inScopeReason,
-                            r.layoutType,
-                            r.storeOpeningType,
-                            r.tableType,
-                          ]),
-                        ]
-                      )
-                    }
-                  >
-                    Download site-level detail (CSV)
-                  </button>
-                </div>
-                <p className="stock-footnote">
-                  Flat 1 table per site (no per-site quantity field exists on Monday). Live sites are
-                  out of scope — their need is already met. Funded = the SW Funded Stock Ledger
-                  population above. Whole Estate = every in-scope, not-yet-live site (Interrupt,
-                  Disrupt, Small Format, Retrofit, Remodel/NRO), funded or not. Non-Funded is the
-                  difference — the FZE self-purchased Retrofit/Remodel sites, who buy their own
-                  tables. Table shape breakdown below each card is split Funded/Non-Funded for stock
-                  forecasting - per-site detail is in the CSV download.
-                </p>
-                {tableForecastError ? (
-                  <p className="error-panel">{tableForecastError}</p>
-                ) : !tableForecastSummary ? (
-                  <p className="loading-panel">Loading…</p>
-                ) : (
-                  <div className="forecast-grid">
-                    {tableForecastSummary.map((metric) => (
-                      <div className="forecast-card" key={metric.key}>
-                        <h3>{metric.label}</h3>
-                        <div className="forecast-card-table">
-                          <div className="forecast-card-row forecast-card-head">
-                            <span></span>
-                            <span>Funded</span>
-                            <span>Non Funded</span>
-                            <span>Total</span>
-                          </div>
-                          {metric.rows.map((r) => (
-                            <div
-                              className={`forecast-card-row${r.country === "Total" ? " total" : ""}`}
-                              key={r.country}
-                            >
-                              <span className="forecast-card-country">
-                                {r.country === "UK" ? "🇬🇧 UK" : r.country === "EMEA" ? "🌍 EMEA" : "Total"}
-                              </span>
-                              <span className="forecast-card-value">
-                                {r.funded}
-                                {r.country === "Total" && (
-                                  <WowChip current={r.funded} previous={weekAgo?.tableForecast?.[metric.key]?.funded?.Total} />
-                                )}
-                              </span>
-                              <span className="forecast-card-value">
-                                {r.nonFunded}
-                                {r.country === "Total" && (
-                                  <WowChip current={r.nonFunded} previous={weekAgo?.tableForecast?.[metric.key]?.nonFunded?.Total} />
-                                )}
-                              </span>
-                              <span className="forecast-card-value">
-                                {r.total}
-                                {r.country === "Total" && (
-                                  <WowChip current={r.total} previous={weekAgo?.tableForecast?.[metric.key]?.total?.Total} />
-                                )}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                        <div className="forecast-card-subhead">By Table Shape — Funded / Non-Funded</div>
-                        <div className="forecast-card-table">
-                          <div className="forecast-card-row forecast-card-head shape-breakdown-row">
-                            <span></span>
-                            {metric.tableTypes.map((t) => (
-                              <span key={t}>{t}</span>
-                            ))}
-                          </div>
-                          {metric.shapeRows.map((r) => (
-                            <div
-                              className={`forecast-card-row shape-breakdown-row${r.country === "Total" ? " total" : ""}`}
-                              key={`${r.country}-${r.scope}`}
-                            >
-                              <span className="forecast-card-country">
-                                {r.country === "UK" ? "🇬🇧 UK" : r.country === "EMEA" ? "🌍 EMEA" : "Total"} ·{" "}
-                                {r.scope}
-                              </span>
-                              {r.counts.map((c, i) => {
-                                const tableType = metric.tableTypes[i];
-                                const isActive =
-                                  shapeDrilldown?.metricKey === metric.key &&
-                                  shapeDrilldown?.country === r.country &&
-                                  shapeDrilldown?.scope === r.scope &&
-                                  shapeDrilldown?.tableType === tableType;
-                                return (
-                                  <button
-                                    type="button"
-                                    className={`forecast-card-value forecast-card-value-clickable${isActive ? " forecast-card-value-active" : ""}`}
-                                    key={tableType}
-                                    disabled={c === 0}
-                                    onClick={() =>
-                                      setShapeDrilldown(
-                                        isActive
-                                          ? null
-                                          : { metricKey: metric.key, country: r.country, scope: r.scope, tableType }
-                                      )
-                                    }
-                                  >
-                                    {c}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          ))}
-                        </div>
-                        {shapeDrilldown?.metricKey === metric.key && (
-                          <div className="shape-drilldown">
-                            <div className="shape-drilldown-header">
-                              <span>
-                                {shapeDrilldown.country === "Total"
-                                  ? "All countries"
-                                  : `${flagFor(shapeDrilldown.country)} ${shapeDrilldown.country}`}{" "}
-                                · {shapeDrilldown.scope} · {shapeDrilldown.tableType} (
-                                {shapeDrilldownItems.length})
-                              </span>
-                              <button
-                                type="button"
-                                className="breakdown-close"
-                                onClick={() => setShapeDrilldown(null)}
-                              >
-                                Close
-                              </button>
-                            </div>
-                            <div className="shape-drilldown-list">
-                              {shapeDrilldownItems.map((r) => (
-                                <div className="shape-drilldown-row" key={r.name}>
-                                  <span className="shape-drilldown-name">{r.name}</span>
-                                  <span className="shape-drilldown-meta">
-                                    {flagFor(r.country)} {r.country || "—"} · {r.installPhase || "—"}
-                                  </span>
-                                </div>
-                              ))}
-                              {shapeDrilldownItems.length === 0 && (
-                                <p className="breakdown-empty">No sites match.</p>
-                              )}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
+                  </>
                 )}
               </section>
 
