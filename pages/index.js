@@ -64,22 +64,6 @@ function splitPhaseLabel(phase) {
 // isLegacyKioskType and stageNumber now live in lib/ledgerCalc.js (shared
 // with the snapshot cron, for week-on-week tracking) - imported above.
 
-// Exclusive install-date buckets for the Table Order Check filter tabs - a
-// site with no date, an overdue date, or one past 6 weeks out all land in
-// "All Others" rather than a 4th numbered bucket.
-const INSTALL_BUCKETS = ["Install 2 Weeks Out", "Install 4 Weeks Out", "Install 6 Weeks Out", "All Others"];
-function installBucket(installDateStr) {
-  if (!installDateStr) return "All Others";
-  const d = new Date(installDateStr);
-  if (Number.isNaN(d.getTime())) return "All Others";
-  const diffDays = Math.floor((d.getTime() - Date.now()) / (24 * 60 * 60 * 1000));
-  if (diffDays < 0) return "All Others";
-  if (diffDays <= 14) return "Install 2 Weeks Out";
-  if (diffDays <= 28) return "Install 4 Weeks Out";
-  if (diffDays <= 42) return "Install 6 Weeks Out";
-  return "All Others";
-}
-
 // Simple CSS-bar charts - no charting library needed for two shapes this
 // straightforward, and it keeps styling consistent with the rest of the app.
 function PipelineChart({ entries, selected, onSelect }) {
@@ -324,16 +308,6 @@ function Logo({ candidates, alt }) {
   );
 }
 
-// A site is flagged as needing attention if it hasn't been touched (any
-// field changed) in this many days and isn't already Live or Cancelled.
-const STALE_DAYS = 14;
-
-function daysSince(isoDate) {
-  if (!isoDate) return null;
-  const diffMs = Date.now() - new Date(isoDate).getTime();
-  return Math.floor(diffMs / (1000 * 60 * 60 * 24));
-}
-
 const AUTO_REFRESH_KEY = "sfk-auto-refresh";
 const AUTO_REFRESH_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -504,22 +478,6 @@ export default function Home() {
     return { total: data.total, live };
   }, [data]);
 
-  // Sites that haven't been touched in a while and aren't already done
-  // (Live) or dead (Cancelled) - these are the ones worth someone chasing.
-  const staleItems = useMemo(() => {
-    if (!data) return [];
-    return data.items
-      .filter((item) => {
-        const tone = phaseTone(item.installPhase);
-        if (tone === "good" || tone === "bad") return false;
-        const days = daysSince(item.updatedAt);
-        return days !== null && days >= STALE_DAYS;
-      })
-      .map((item) => ({ ...item, daysSince: daysSince(item.updatedAt) }))
-      .sort((a, b) => b.daysSince - a.daysSince);
-  }, [data]);
-
-
   // The ledger and its CSV share the funded Sign Up population returned by
   // the API. Opening stock is pooled into UK and EMEA.
   const swFundedLedger = useMemo(() => {
@@ -658,35 +616,6 @@ export default function Home() {
     });
   }, [tableForecast]);
 
-  const INSTALLING_SOON_METRICS = [
-    { key: "next2Weeks", label: "Next 2 Weeks" },
-    { key: "next4Weeks", label: "Next 4 Weeks" },
-  ];
-  const installingSoonShapeSummary = useMemo(() => {
-    if (!tableForecast?.installingSoonFunded) return null;
-    const tableTypes = tableForecast.tableTypes || [];
-    return INSTALLING_SOON_METRICS.map(({ key, label }) => {
-      const shapeCountryRows = ["UK", "EMEA"].flatMap((country) => {
-        const wholeByType = tableForecast.installingSoonWholeEstate[country][key]?.byType || {};
-        const fundedByType = tableForecast.installingSoonFunded[country][key]?.byType || {};
-        const fundedCounts = tableTypes.map((t) => fundedByType[t] || 0);
-        const nonFundedCounts = tableTypes.map((t) => (wholeByType[t] || 0) - (fundedByType[t] || 0));
-        return [
-          { country, scope: "Funded", counts: fundedCounts },
-          { country, scope: "Non-Funded", counts: nonFundedCounts },
-        ];
-      });
-      const shapeTotalRows = ["Funded", "Non-Funded"].map((scope) => ({
-        country: "Total",
-        scope,
-        counts: tableTypes.map((_, i) =>
-          shapeCountryRows.filter((r) => r.scope === scope).reduce((s, r) => s + r.counts[i], 0)
-        ),
-      }));
-      return { key, label, tableTypes, shapeRows: [...shapeCountryRows, ...shapeTotalRows] };
-    });
-  }, [tableForecast]);
-
   // Click-through for a By Table Shape cell (Needed cards) - shows the
   // actual sites behind that count. { metricKey, country, scope, tableType }
   // or null for none. "Total" country means no country filter.
@@ -706,27 +635,6 @@ export default function Home() {
       return metricKey === "stage6Plus" ? Boolean(r.shippingDate) : true;
     });
   }, [shapeDrilldown, tableForecast]);
-
-  // Stage 8/9/10 table-order check - the ones that haven't ordered yet are
-  // the actionable callout, sorted to the top.
-  const stage8To10Summary = useMemo(() => {
-    if (!tableForecast?.stage8To10Rows) return null;
-    const rows = [...tableForecast.stage8To10Rows]
-      .map((r) => ({ ...r, installBucket: installBucket(r.installDate) }))
-      .sort((a, b) => Number(a.tableOrdered) - Number(b.tableOrdered));
-    const notOrdered = rows.filter((r) => !r.tableOrdered);
-    const bucketCounts = Object.fromEntries(
-      INSTALL_BUCKETS.map((b) => [b, notOrdered.filter((r) => r.installBucket === b).length])
-    );
-    return { rows, notOrdered, orderedCount: rows.length - notOrdered.length, bucketCounts };
-  }, [tableForecast]);
-  const [notOrderedBucketFilter, setNotOrderedBucketFilter] = useState(null);
-  const filteredNotOrdered = useMemo(() => {
-    if (!stage8To10Summary) return [];
-    return notOrderedBucketFilter
-      ? stage8To10Summary.notOrdered.filter((r) => r.installBucket === notOrderedBucketFilter)
-      : stage8To10Summary.notOrdered;
-  }, [stage8To10Summary, notOrderedBucketFilter]);
 
   const searchResults = useMemo(() => {
     if (!data || !search.trim()) return [];
@@ -1058,8 +966,7 @@ export default function Home() {
                   </button>
                 </div>
                 <p className="stock-footnote">
-                  Live = already installed. Pipeline = Stage 6-10, committed but not yet installed. Balance
-                  nets off both. Each live or pipeline store counts two KMS screens and two mounts, regardless of kiosk type.
+                  Live = already installed. Pipeline = Stage 6-10, committed but not yet installed. Available stock deducts both. Each live or pipeline store counts two KMS screens and two mounts, regardless of kiosk type.
                 </p>
                 {stockError ? (
                   <p className="error-panel">{stockError}</p>
@@ -1083,7 +990,7 @@ export default function Home() {
                             </span>
                           </div>
                           {row.type === '22" Flyte' && (
-                            <p className="muted">Balance includes {BAU_FLYTE_STOCK_USED} UK Flytes used on BAU store 75591.</p>
+                            <p className="muted">Available stock also deducts {BAU_FLYTE_STOCK_USED} UK Flytes used on BAU store 75591.</p>
                           )}
                           <div className="forecast-card-table">
                             <div className="forecast-card-row forecast-card-head ledger-row">
@@ -1091,7 +998,7 @@ export default function Home() {
                               <span>Opening</span>
                               <span>Live</span>
                               <span>Pipeline</span>
-                              <span>Balance</span>
+                              <span>Available</span>
                             </div>
                             {row.buckets.map((b) => (
                               <div
@@ -1309,247 +1216,6 @@ export default function Home() {
                 )}
               </section>
 
-              <section className="panel ledger-panel">
-                <div className="stock-header">
-                  <h2>Installing Soon</h2>
-                  <button
-                    type="button"
-                    className="stale-download"
-                    onClick={() =>
-                      downloadCsv(
-                        `installing-soon-${new Date().toISOString().slice(0, 10)}.csv`,
-                        [
-                          ["Site", "Country", "Install Date", "Install Phase (as read)", "Funded", "Table Shape"],
-                          ...(tableForecast?.installingSoonRows || []).map((r) => [
-                            r.name,
-                            r.country,
-                            r.installDate,
-                            r.installPhase,
-                            r.funded ? "Yes" : "No",
-                            r.tableType,
-                          ]),
-                        ]
-                      )
-                    }
-                  >
-                    Download site-level detail (CSV)
-                  </button>
-                </div>
-                <p className="stock-footnote">
-                  From the confirmed Install Date (pulled from the country Install boards). Next 4
-                  weeks includes the next 2 - both counted from today, not yet-live sites only.
-                </p>
-                {tableForecastError ? (
-                  <p className="error-panel">{tableForecastError}</p>
-                ) : !tableForecast || !installingSoonShapeSummary ? (
-                  <p className="loading-panel">Loading…</p>
-                ) : (
-                  <div className="forecast-grid installing-soon-grid">
-                    {installingSoonShapeSummary.map(({ key, label, tableTypes, shapeRows }) => (
-                      <div className="forecast-card" key={key}>
-                        <h3>{label}</h3>
-                        <div className="forecast-card-table">
-                          <div className="forecast-card-row forecast-card-head installing-soon-row">
-                            <span></span>
-                            <span>Sites</span>
-                          </div>
-                          {["UK", "EMEA", "Total"].map((country) => (
-                            <div
-                              className={`forecast-card-row installing-soon-row${country === "Total" ? " total" : ""}`}
-                              key={country}
-                            >
-                              <span className="forecast-card-country">
-                                {country === "UK" ? "🇬🇧 UK" : country === "EMEA" ? "🌍 EMEA" : "Total"}
-                              </span>
-                              <span className="forecast-card-value">
-                                {tableForecast.installingSoon[key][country]}
-                                {country === "Total" && (
-                                  <WowChip
-                                    current={tableForecast.installingSoon[key][country]}
-                                    previous={weekAgo?.installingSoon?.[key]?.Total}
-                                  />
-                                )}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                        <div className="forecast-card-subhead">By Table Shape — Funded / Non-Funded</div>
-                        <div className="forecast-card-table">
-                          <div className="forecast-card-row forecast-card-head shape-breakdown-row">
-                            <span></span>
-                            {tableTypes.map((t) => (
-                              <span key={t}>{t}</span>
-                            ))}
-                          </div>
-                          {shapeRows.map((r) => (
-                            <div
-                              className={`forecast-card-row shape-breakdown-row${r.country === "Total" ? " total" : ""}`}
-                              key={`${r.country}-${r.scope}`}
-                            >
-                              <span className="forecast-card-country">
-                                {r.country === "UK" ? "🇬🇧 UK" : r.country === "EMEA" ? "🌍 EMEA" : "Total"} ·{" "}
-                                {r.scope}
-                              </span>
-                              {r.counts.map((c, i) => (
-                                <span className="forecast-card-value" key={tableTypes[i]}>
-                                  {c}
-                                </span>
-                              ))}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-
-              {stage8To10Summary && stage8To10Summary.rows.length > 0 && (
-                <section className="panel stale-panel">
-                  <div className="stale-header">
-                    <h2>
-                      Table Order Check — Stage 8/9/10{" "}
-                      <span className={`stale-count${stage8To10Summary.notOrdered.length > 0 ? " stale-count-bad" : ""}`}>
-                        {stage8To10Summary.notOrdered.length} of {stage8To10Summary.rows.length} haven't ordered
-                      </span>{" "}
-                      <WowChip current={stage8To10Summary.notOrdered.length} previous={weekAgo?.tableOrderNotOrdered} />
-                    </h2>
-                    <button
-                      type="button"
-                      className="stale-download"
-                      onClick={() =>
-                        downloadCsv(
-                          `table-order-check-stage-8-10-${new Date().toISOString().slice(0, 10)}.csv`,
-                          [
-                            ["Site", "Country", "Stage", "Install Phase (as read)", "Funded", "Table Ordered Status", "Source"],
-                            ...stage8To10Summary.rows.map((r) => [
-                              r.name,
-                              r.country,
-                              r.stage,
-                              r.installPhase,
-                              r.funded ? "Yes" : "No",
-                              r.tableOrderedText,
-                              r.tableOrderedSource,
-                            ]),
-                          ]
-                        )
-                      }
-                    >
-                      Download CSV
-                    </button>
-                  </div>
-                  <p className="stock-footnote">
-                    Funded sites: H&K Tables Ordered. Non-Funded (FZE) sites: the FZE Readiness form
-                    (UK/IE and Germany only - NL falls back to H&K Tables Ordered, which H&K doesn't
-                    populate for self-purchase sites, so NL non-funded sites with no response show as
-                    not ordered until a Readiness match is added for them).
-                  </p>
-                  {stage8To10Summary.notOrdered.length === 0 ? (
-                    <p className="loading-panel">All Stage 8/9/10 sites have ordered their table.</p>
-                  ) : (
-                    <>
-                      <div className="bucket-tabs">
-                        <button
-                          type="button"
-                          className={`bucket-tab${notOrderedBucketFilter === null ? " active" : ""}`}
-                          onClick={() => setNotOrderedBucketFilter(null)}
-                        >
-                          All <span className="bucket-tab-count">{stage8To10Summary.notOrdered.length}</span>
-                        </button>
-                        {INSTALL_BUCKETS.map((b) => (
-                          <button
-                            type="button"
-                            key={b}
-                            className={`bucket-tab${notOrderedBucketFilter === b ? " active" : ""}`}
-                            onClick={() => setNotOrderedBucketFilter(b)}
-                          >
-                            {b} <span className="bucket-tab-count">{stage8To10Summary.bucketCounts[b]}</span>
-                          </button>
-                        ))}
-                      </div>
-                      {filteredNotOrdered.length === 0 ? (
-                        <p className="loading-panel">No sites in this group.</p>
-                      ) : (
-                        <div className="stale-list">
-                          {filteredNotOrdered.slice(0, 12).map((r) => (
-                            <div className="stale-row" key={r.name}>
-                              <span className="stale-name">{r.name}</span>
-                              <span className="stale-meta">
-                                {flagFor(r.country)} {r.country || "—"} · Stage {r.stage} ·{" "}
-                                {r.installDate ? `Install ${r.installDate}` : "No install date"}
-                              </span>
-                              <span className="stale-days stale-days-bad">{r.tableOrderedText}</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      {filteredNotOrdered.length > 12 && (
-                        <p className="stale-more">
-                          + {filteredNotOrdered.length - 12} more — download the CSV for the full list
-                        </p>
-                      )}
-                    </>
-                  )}
-                </section>
-              )}
-
-              {staleItems.length > 0 && (
-                <section className="panel stale-panel">
-                  <div className="stale-header">
-                    <h2>
-                      Needs attention{" "}
-                      <span className="stale-count">
-                        {staleItems.length} site{staleItems.length === 1 ? "" : "s"} untouched {STALE_DAYS}+ days
-                      </span>
-                    </h2>
-                    <button
-                      type="button"
-                      className="stale-download"
-                      onClick={() =>
-                        downloadCsv(
-                          `sfk-needs-attention-${new Date().toISOString().slice(0, 10)}.csv`,
-                          [
-                            ["Site", "Country", "Install phase", "Days untouched"],
-                            ...staleItems.map((item) => [
-                              item.name,
-                              item.country || "Not set",
-                              splitPhaseLabel(item.installPhase).label || "Not set",
-                              item.daysSince,
-                            ]),
-                          ]
-                        )
-                      }
-                    >
-                      Download CSV
-                    </button>
-                  </div>
-                  <div className="stale-list">
-                    {staleItems.slice(0, 12).map((item) => (
-                      <div className="stale-row" key={item.id}>
-                        <span className="stale-name">{item.name}</span>
-                        <span className="stale-meta">
-                          {flagFor(item.country)} {item.country || "—"} ·{" "}
-                          {splitPhaseLabel(item.installPhase).label || "Not set"}
-                        </span>
-                        <span className="stale-days">{item.daysSince}d</span>
-                      </div>
-                    ))}
-                  </div>
-                  {staleItems.length > 12 && (
-                    <p className="stale-more">
-                      + {staleItems.length - 12} more — download the CSV for the full list
-                    </p>
-                  )}
-                </section>
-              )}
-
-              <p className="fetched-footer">
-                Updated{" "}
-                {new Date(data.fetchedAt).toLocaleString("en-GB", {
-                  dateStyle: "medium",
-                  timeStyle: "short",
-                })}
-              </p>
             </>
           )}
         </main>
