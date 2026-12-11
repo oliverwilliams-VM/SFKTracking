@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import Head from "next/head";
-import { isLegacyKioskType, stageNumber, computeLedgerUsed } from "../lib/ledgerCalc";
+import { isLegacyKioskType, stageNumber, computeLedgerUsed, LEDGER_PER_SITE_DEFAULTS } from "../lib/ledgerCalc";
 
 // Matches on the Install phase column to decide what counts as "live". Edit
 // this if the actual wording on the board differs (e.g. "Go-Live", "Trading").
@@ -580,6 +580,7 @@ export default function Home() {
         kioskQty: item.kioskQty || 0,
         kioskQtySource: item.kioskQtySource || "none",
         sfkFormat: item.sfkFormat,
+        kmsQty: isUsed ? LEDGER_PER_SITE_DEFAULTS["ELO4 - KDS"] : 0,
         classification: isUsed ? (live ? "Used (Live)" : "Used (Stage 6-10)") : "Not yet (outside Stage 6-10)",
       };
     });
@@ -1032,6 +1033,7 @@ export default function Home() {
                             "Kiosk Qty",
                             "Kiosk Qty Source",
                             "SFK Format",
+                            "KMS Qty Counted",
                             "Classification",
                           ],
                           ...ledgerDetailRows.map((r) => [
@@ -1045,6 +1047,7 @@ export default function Home() {
                             r.kioskQty,
                             r.kioskQtySource,
                             r.sfkFormat,
+                            r.kmsQty,
                             r.classification,
                           ]),
                         ]
@@ -1056,7 +1059,7 @@ export default function Home() {
                 </div>
                 <p className="stock-footnote">
                   Live = already installed. Pipeline = Stage 6-10, committed but not yet installed. Balance
-                  nets off both.
+                  nets off both. Each live or pipeline store counts two KMS screens and two mounts, regardless of kiosk type.
                 </p>
                 {stockError ? (
                   <p className="error-panel">{stockError}</p>
