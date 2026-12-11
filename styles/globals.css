@@ -1252,3 +1252,86 @@ button.forecast-card-value {
 .ledger-grid .forecast-card-row.total .forecast-card-value:not(.stock-cell-good):not(.stock-cell-bad) {
   color: var(--accent);
 }
+
+.stock-availability {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(0, 3fr);
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.stock-capacity strong {
+  display: block;
+  font-size: 2.5rem;
+  line-height: 1.1;
+}
+
+.stock-capacity p {
+  margin: 8px 0 0;
+}
+
+.stock-chart {
+  margin: 0;
+}
+
+.stock-chart-legend {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-bottom: 8px;
+  font-size: 0.8rem;
+}
+
+.stock-chart-legend span::before {
+  content: "";
+  display: inline-block;
+  width: 0.65em;
+  height: 0.65em;
+  margin-right: 6px;
+  border-radius: 2px;
+  background: var(--stock-bar);
+}
+
+.stock-chart-uk { --stock-bar: #9d85ff; }
+.stock-chart-emea { --stock-bar: #39bcb1; }
+
+.stock-chart-row {
+  display: grid;
+  grid-template-columns: minmax(90px, 1fr) minmax(0, 3fr) 70px;
+  align-items: center;
+  gap: 10px;
+  min-height: 25px;
+  font-size: 0.8rem;
+}
+
+.stock-chart-track {
+  display: flex;
+  height: 9px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: rgba(127, 127, 127, 0.15);
+}
+
+.stock-chart-track span {
+  background: var(--stock-bar);
+}
+
+.stock-chart-values {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-chart-values span.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@media (max-width: 700px) {
+  .stock-availability { grid-template-columns: minmax(0, 1fr); }
+}
