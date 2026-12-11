@@ -575,7 +575,7 @@ export default function Home() {
         kioskType,
         kioskQty: item.kioskQty || 0,
         kioskQtySource: item.kioskQtySource || "none",
-        fundingModel: item.fundingModel,
+        sfkFormat: item.sfkFormat,
         classification: isUsed ? (live ? "Used (Live)" : "Used (Stage 6-10)") : "Not yet (outside Stage 6-10)",
       };
     });
@@ -1027,7 +1027,7 @@ export default function Home() {
                             "Kiosk Type",
                             "Kiosk Qty",
                             "Kiosk Qty Source",
-                            "Funding Model",
+                            "SFK Format",
                             "Classification",
                           ],
                           ...ledgerDetailRows.map((r) => [
@@ -1040,7 +1040,7 @@ export default function Home() {
                             r.kioskType,
                             r.kioskQty,
                             r.kioskQtySource,
-                            r.fundingModel,
+                            r.sfkFormat,
                             r.classification,
                           ]),
                         ]
