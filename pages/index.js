@@ -6,6 +6,9 @@ import { isLegacyKioskType, stageNumber, computeLedgerUsed } from "../lib/ledger
 // this if the actual wording on the board differs (e.g. "Go-Live", "Trading").
 const LIVE_KEYWORD = "live";
 
+// Confirmed carryover Flytes installed on BAU store 75591.
+const BAU_FLYTE_STOCK_USED = 2;
+
 const FLAGS = {
   uk: "🇬🇧",
   gb: "🇬🇧",
@@ -543,7 +546,8 @@ export default function Home() {
         const l = live[bucket][type];
         const p = pipeline[bucket][type];
         const u = used[bucket][type];
-        return { bucket, opening: o, live: l, pipeline: p, used: u, balance: o - u };
+        const outsideProgramme = type === '22" Flyte' && bucket !== "EMEA" ? BAU_FLYTE_STOCK_USED : 0;
+        return { bucket, opening: o, live: l, pipeline: p, used: u, balance: o - u - outsideProgramme };
       });
       return { type, buckets };
     });
@@ -1075,6 +1079,9 @@ export default function Home() {
                               {totalBucket.balance}
                             </span>
                           </div>
+                          {row.type === '22" Flyte' && (
+                            <p className="muted">Balance includes {BAU_FLYTE_STOCK_USED} UK Flytes used on BAU store 75591.</p>
+                          )}
                           <div className="forecast-card-table">
                             <div className="forecast-card-row forecast-card-head ledger-row">
                               <span></span>
